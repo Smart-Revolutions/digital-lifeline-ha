@@ -38,6 +38,30 @@ class LifelineRequestError(LifelineError):
     """Portal rejected the request as invalid (not retryable)."""
 
 
+def raise_for_status(status: int, body: Any) -> None:
+    """Translate an HTTP status into the matching error, or return when it is fine.
+
+    A 401/403 only counts as a rejected token when the portal itself answered: its
+    replies are JSON objects with an ``error`` field. A 401/403 without that (for
+    example the HTML block page of a proxy or firewall in front of the portal) is a
+    temporary connection problem. Treating it as a rejected token would stop the
+    integration until somebody re-authenticates it by hand.
+    """
+    from_portal = isinstance(body, dict) and "error" in body
+    if status in (401, 403) and not from_portal:
+        raise LifelineConnectionError(f"blocked before reaching the portal ({status})")
+    if status == 401:
+        raise LifelineAuthError("unauthorized")
+    if status == 403:
+        if body.get("error") == "integration_disabled":
+            raise LifelineDisabledError("integration disabled in portal")
+        raise LifelineAuthError("forbidden")
+    if status >= 500 or status in _RETRYABLE_STATUSES:
+        raise LifelineConnectionError(f"portal error {status}")
+    if status >= 400:
+        raise LifelineRequestError(f"request rejected ({status})")
+
+
 def parse_webhook_url(url: str) -> tuple[str, str]:
     """Split the pasted webhook URL into (base_url, household_id).
 
@@ -85,16 +109,7 @@ class LifelineClient:
                     body = await resp.json(content_type=None)
                 except (aiohttp.ContentTypeError, ValueError):
                     body = {}
-                if resp.status == 401:
-                    raise LifelineAuthError("unauthorized")
-                if resp.status == 403:
-                    if isinstance(body, dict) and body.get("error") == "integration_disabled":
-                        raise LifelineDisabledError("integration disabled in portal")
-                    raise LifelineAuthError("forbidden")
-                if resp.status >= 500 or resp.status in _RETRYABLE_STATUSES:
-                    raise LifelineConnectionError(f"portal error {resp.status}")
-                if resp.status >= 400:
-                    raise LifelineRequestError(f"request rejected ({resp.status})")
+                raise_for_status(resp.status, body)
                 return body if isinstance(body, dict) else {}
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise LifelineConnectionError(str(err) or type(err).__name__) from err
