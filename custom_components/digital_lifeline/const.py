@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "digital_lifeline"
-INTEGRATION_VERSION = "0.1.5"
+INTEGRATION_VERSION = "0.1.6"
 
 CONF_URL = "url"
 CONF_TOKEN = "token"

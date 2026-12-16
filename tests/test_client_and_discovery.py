@@ -2,7 +2,14 @@
 
 import pytest
 
-from custom_components.digital_lifeline.client import parse_webhook_url
+from custom_components.digital_lifeline.client import (
+    LifelineAuthError,
+    LifelineConnectionError,
+    LifelineDisabledError,
+    LifelineRequestError,
+    parse_webhook_url,
+    raise_for_status,
+)
 from custom_components.digital_lifeline.discovery import classify, flatten
 
 
@@ -43,3 +50,29 @@ def test_classify(entity_id, device_class, name, expected):
 def test_flatten_first_category_wins():
     flat = flatten({"val_detectie": ["binary_sensor.a"], "noodknop": ["binary_sensor.a", "event.b"]})
     assert flat == {"binary_sensor.a": "val_detectie", "event.b": "noodknop"}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [
+        # The portal itself rejected the token.
+        (401, {"error": "Unauthorized"}, LifelineAuthError),
+        (403, {"error": "forbidden"}, LifelineAuthError),
+        (403, {"error": "integration_disabled"}, LifelineDisabledError),
+        # Something in front of the portal answered (HTML block page): keep retrying.
+        (403, {}, LifelineConnectionError),
+        (401, {}, LifelineConnectionError),
+        (403, "<!doctype html>", LifelineConnectionError),
+        (500, {}, LifelineConnectionError),
+        (429, {"error": "slow down"}, LifelineConnectionError),
+        (400, {"error": "Invalid JSON"}, LifelineRequestError),
+    ],
+)
+def test_raise_for_status_errors(status, body, expected):
+    with pytest.raises(expected):
+        raise_for_status(status, body)
+
+
+@pytest.mark.parametrize("status", [200, 201, 204])
+def test_raise_for_status_ok(status):
+    raise_for_status(status, {})
